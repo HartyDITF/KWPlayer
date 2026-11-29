@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -205,6 +206,8 @@ private fun KwPlayerScreen(controller: MediaController?) {
     var availableRelease by remember { mutableStateOf<KwRelease?>(null) }
     var downloadedApk by remember { mutableStateOf<File?>(null) }
     var updateBusy by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableStateOf<AppUpdater.DownloadProgress?>(null) }
+    var downloadHandle by remember { mutableStateOf<AppUpdater.DownloadHandle?>(null) }
     var showSkins by remember { mutableStateOf(false) }
     var searchExpanded by remember { mutableStateOf(false) }
     var activePlayerScreen by remember { mutableStateOf("library") }
@@ -212,7 +215,6 @@ private fun KwPlayerScreen(controller: MediaController?) {
     var accentColor by remember { mutableStateOf(Color(0xFFFF8F1F)) }
     val settingsRepository = remember { KwSettingsRepository(context) }
     val settingsScope = rememberCoroutineScope()
-    var playbackSpeed by remember { mutableFloatStateOf(1f) }
     var backgroundPlaybackEnabled by remember { mutableStateOf(false) }
 
     val colors = colorsForSkin(skin).copy(accent = accentColor)
@@ -545,7 +547,7 @@ private fun KwPlayerScreen(controller: MediaController?) {
                             PageTitle("Ещё", "Дополнительные возможности KW Player", colors)
                             Panel(skin, colors) {
                                 Text("НАСТРОЙКИ", color = colors.accent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                                Text("Параметры воспроизведения, оформления и обновлений находятся в настройках приложения.", color = colors.muted, fontSize = 12.sp)
+                                Text("Оформление и обновления находятся в настройках приложения. Скорость, фон и другие параметры воспроизведения — в самом видеоплеере.", color = colors.muted, fontSize = 12.sp)
                                 ActionButton(colors, "Открыть настройки") { tab = "Настройки" }
                             }
                             Panel(skin, colors) {
@@ -555,39 +557,7 @@ private fun KwPlayerScreen(controller: MediaController?) {
                             }
                         }
                         "Настройки" -> {
-                            PageTitle("Настройки", "Внешний вид, воспроизведение и обновления", colors)
-                            Panel(skin, colors) {
-                                Text("ТЕКУЩЕЕ ВОСПРОИЗВЕДЕНИЕ", color = colors.accent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text("Фоновое воспроизведение видео", color = colors.text, fontSize = 13.sp)
-                                        Text("По умолчанию выключено. Переключатель также доступен в видеоплеере.", color = colors.muted, fontSize = 10.sp)
-                                    }
-                                    Switch(
-                                        checked = backgroundPlaybackEnabled,
-                                        onCheckedChange = { enabled ->
-                                            backgroundPlaybackEnabled = enabled
-                                            settingsScope.launch { settingsRepository.setBackgroundPlaybackEnabled(enabled) }
-                                        }
-                                    )
-                                }
-                                Text(selectedName ?: "Ничего не воспроизводится", color = colors.text, fontWeight = FontWeight.SemiBold)
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    TextButton(onClick = { if (isPlaying) controller?.pause() else controller?.play() }) {
-                                        Text(if (isPlaying) "Пауза" else "Продолжить", color = colors.accent)
-                                    }
-                                    TextButton(onClick = {
-                                        controller?.stop(); controller?.clearMediaItems()
-                                        selectedUri = null; selectedName = null
-                                    }) { Text("Остановить", color = colors.muted) }
-                                }
-                                Text("Скорость: ${"%.2f".format(Locale.US, playbackSpeed)}×", color = colors.text)
-                                Slider(value = playbackSpeed, onValueChange = { playbackSpeed = it }, valueRange = 0.5f..2f, steps = 5,
-                                    onValueChangeFinished = { controller?.setPlaybackSpeed(playbackSpeed) })
-                                if (controller != null) {
-                                    Text("Доступно изменение скорости воспроизведения.", color = colors.muted, fontSize = 11.sp)
-                                }
-                            }
+                            PageTitle("Настройки", "Внешний вид и обновления", colors)
                             Panel(skin, colors) {
                                 Text("ВНЕШНИЙ ВИД", color = colors.accent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                                 Text("Выбери оформление. Каждый скин меняет палитру, форму панелей и расположение навигации.", color = colors.muted, fontSize = 12.sp)
@@ -595,40 +565,100 @@ private fun KwPlayerScreen(controller: MediaController?) {
                             }
                             Panel(skin, colors) {
                                 Text("ОБНОВЛЕНИЯ", color = colors.accent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                                Text("Установлена версия ${BuildConfig.VERSION_NAME}", color = colors.text)
-                                Text(updateMessage, color = colors.muted, fontSize = 12.sp)
-                                availableRelease?.let { release ->
-                                    Text("Доступна версия ${release.versionName} • ${String.format(Locale.US, "%.1f", release.apkSize / 1_048_576f)} МБ", color = colors.accent)
-                                    Text(release.notes.take(350), color = colors.muted, fontSize = 11.sp)
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("KW Player ${BuildConfig.VERSION_NAME}", color = colors.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(updateMessage, color = colors.muted, fontSize = 12.sp)
+                                    }
                                 }
-                                ActionButton(colors, if (updateBusy) "Проверяем…" else "Проверить обновления", enabled = !updateBusy) {
-                                    updateBusy = true
-                                    AppUpdater.check { release, error ->
-                                        updateBusy = false
-                                        availableRelease = release
-                                        downloadedApk = null
-                                        updateMessage = when {
-                                            error != null -> "Ошибка: $error"
-                                            release != null -> "Доступно обновление."
-                                            else -> "Установлена последняя версия."
+                                val release = availableRelease
+                                if (release != null) {
+                                    Column(
+                                        Modifier.fillMaxWidth().background(colors.raised, RoundedCornerShape(12.dp)).padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            "Доступна версия ${release.versionName} · ${String.format(Locale.US, "%.1f", release.apkSize / 1_048_576f)} МБ",
+                                            color = colors.accent, fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(release.notes.take(350), color = colors.muted, fontSize = 11.sp)
+                                    }
+                                }
+                                val progress = downloadProgress
+                                if (downloadHandle != null || (progress != null && downloadedApk == null)) {
+                                    val fraction = progress?.fraction ?: 0f
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                if (downloadHandle != null) "Загрузка… ${(fraction * 100).toInt()}%" else "Загрузка приостановлена · ${(fraction * 100).toInt()}%",
+                                                color = colors.text, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f)
+                                            )
+                                            if (downloadHandle != null && (progress?.bytesPerSecond ?: 0L) > 0L) {
+                                                Text(String.format(Locale.US, "%.1f МБ/с", progress!!.bytesPerSecond / 1_048_576f), color = colors.muted, fontSize = 12.sp)
+                                            }
+                                        }
+                                        androidx.compose.material3.LinearProgressIndicator(
+                                            progress = { fraction },
+                                            modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                                            color = colors.accent,
+                                            trackColor = colors.raised
+                                        )
+                                        if (progress != null && progress.total > 0L) {
+                                            Text(
+                                                String.format(Locale.US, "%.1f из %.1f МБ", progress.downloaded / 1_048_576f, progress.total / 1_048_576f),
+                                                color = colors.muted, fontSize = 11.sp
+                                            )
                                         }
                                     }
                                 }
-                                if (availableRelease != null && downloadedApk == null) {
-                                    ActionButton(colors, "Скачать APK", enabled = !updateBusy) {
-                                        updateBusy = true
-                                        AppUpdater.download(context, availableRelease!!) { file, error ->
-                                            updateBusy = false; downloadedApk = file
-                                            updateMessage = error ?: "APK загружен."
-                                        }
-                                    }
-                                }
-                                downloadedApk?.let { apk ->
+                                if (downloadHandle != null) {
+                                    ActionButton(colors, "Приостановить") { downloadHandle?.cancel() }
+                                } else if (downloadedApk != null) {
                                     ActionButton(colors, "Установить обновление") {
                                         val activity = context as? Activity ?: return@ActionButton
-                                        val launched = AppUpdater.install(activity, apk)
-                                        updateMessage = if (launched) "Подтверди установку в Android." else "Разреши установку APK."
+                                        val launched = AppUpdater.install(activity, downloadedApk!!)
+                                        updateMessage = if (launched) "Подтвердите установку в Android." else "Разрешите установку APK и нажмите ещё раз."
                                     }
+                                } else if (release != null) {
+                                    ActionButton(
+                                        colors,
+                                        if (progress != null && progress.downloaded > 0L) "Продолжить загрузку" else "Скачать обновление",
+                                        enabled = !updateBusy
+                                    ) {
+                                        updateMessage = "Загрузка…"
+                                        downloadHandle = AppUpdater.download(
+                                            context, release,
+                                            onProgress = { downloadProgress = it },
+                                            onResult = { file, error ->
+                                                downloadHandle = null
+                                                downloadedApk = file
+                                                updateMessage = when {
+                                                    file != null -> "Обновление загружено. Можно устанавливать."
+                                                    else -> error ?: "Ошибка загрузки"
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                                if (downloadHandle == null) {
+                                    TextButton(
+                                        onClick = {
+                                            updateBusy = true
+                                            updateMessage = "Проверяем…"
+                                            AppUpdater.check { found, error ->
+                                                updateBusy = false
+                                                availableRelease = found
+                                                downloadedApk = null
+                                                if (found == null) downloadProgress = null
+                                                updateMessage = when {
+                                                    error != null -> "Ошибка: $error"
+                                                    found != null -> "Доступно обновление."
+                                                    else -> "Установлена последняя версия."
+                                                }
+                                            }
+                                        },
+                                        enabled = !updateBusy
+                                    ) { Text(if (updateBusy) "Проверяем…" else "Проверить обновления", color = colors.accent) }
                                 }
                             }
                             Panel(skin, colors) {
