@@ -85,6 +85,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -145,6 +147,10 @@ fun VideoPlayerScreen(
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
+    val hostView = LocalView.current
+    // MainActivity shows the player in a Dialog, which has its own window: bars, brightness and
+    // keep-screen-on must be applied to that window, not to the activity window behind it.
+    val hostWindow = remember(hostView, activity) { (hostView.parent as? DialogWindowProvider)?.window ?: activity?.window }
     val scope = rememberCoroutineScope()
     val prefs = remember(context) { PlayerPrefs(context) }
     val ui = remember(prefs) { PlayerUiState(prefs) }
@@ -288,16 +294,16 @@ fun VideoPlayerScreen(
 
     // ---- window / orientation / brightness / keep screen on ----
     val originalBrightness = remember(activity) {
-        activity?.window?.attributes?.screenBrightness ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        hostWindow?.attributes?.screenBrightness ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
     }
     DisposableEffect(activity) {
         val oldOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        val wasKeepOn = activity?.window?.let {
+        val wasKeepOn = hostWindow?.let {
             (it.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
         } ?: false
         onDispose {
             activity?.requestedOrientation = oldOrientation
-            activity?.window?.let { window ->
+            hostWindow?.let { window ->
                 if (wasKeepOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 window.attributes = window.attributes.apply { screenBrightness = originalBrightness }
@@ -313,21 +319,26 @@ fun VideoPlayerScreen(
         }
     }
     DisposableEffect(activity, isPlaying, ui.keepScreenOn) {
-        val window = activity?.window
+        val window = hostWindow
         if (ui.keepScreenOn && isPlaying) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { }
     }
     LaunchedEffect(activity, fullscreen, inPip) {
-        val window = activity?.window ?: return@LaunchedEffect
+        val window = hostWindow ?: return@LaunchedEffect
         if (inPip) return@LaunchedEffect
         val insets = WindowInsetsControllerCompat(window, window.decorView)
         if (fullscreen) {
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             insets.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (Build.VERSION.SDK_INT >= 28) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
             insets.hide(WindowInsetsCompat.Type.systemBars())
         } else {
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             insets.show(WindowInsetsCompat.Type.systemBars())
         }
     }
@@ -569,7 +580,7 @@ fun VideoPlayerScreen(
             override fun onVerticalDragStart(leftHalf: Boolean) {
                 gestureAccum = 0f
                 gestureStartValue = if (leftHalf) {
-                    val current = activity?.window?.attributes?.screenBrightness ?: -1f
+                    val current = hostWindow?.attributes?.screenBrightness ?: -1f
                     if (current >= 0f) current else runCatching {
                         Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
                     }.getOrDefault(0.5f)
@@ -584,7 +595,7 @@ fun VideoPlayerScreen(
                 gestureAccum += upFraction * 1.3f
                 val value = (gestureStartValue + gestureAccum).coerceIn(0f, 1f)
                 if (leftHalf) {
-                    activity?.window?.let { w ->
+                    hostWindow?.let { w ->
                         w.attributes = w.attributes.apply { screenBrightness = value.coerceAtLeast(0.01f) }
                     }
                     showHint("Яркость ${(value * 100).roundToInt()}%")
