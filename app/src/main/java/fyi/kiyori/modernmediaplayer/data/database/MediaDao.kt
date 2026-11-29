@@ -6,6 +6,9 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 
+/** Watch progress of one video, used for the red progress bar on thumbnails. */
+data class ProgressRow(val uri: String, val lastPositionMs: Long, val durationMs: Long)
+
 @Dao
 interface MediaDao {
     @Query("SELECT * FROM media_items ORDER BY name COLLATE NOCASE")
@@ -28,6 +31,9 @@ interface MediaDao {
 
     @Query("SELECT uri FROM media_items WHERE durationMs > 0 AND lastPositionMs >= 10000 AND lastPositionMs < durationMs * 0.95")
     suspend fun getUnwatchedUris(): List<String>
+
+    @Query("SELECT uri, lastPositionMs, durationMs FROM media_items WHERE durationMs > 0 AND lastPositionMs > 0")
+    suspend fun getProgress(): List<ProgressRow>
 
     @Query("SELECT lastPositionMs FROM media_items WHERE uri = :uri LIMIT 1")
     suspend fun getPosition(uri: String): Long?

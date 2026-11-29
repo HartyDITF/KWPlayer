@@ -96,7 +96,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import fyi.kiyori.modernmediaplayer.data.settings.KwSettingsRepository
 import fyi.kiyori.modernmediaplayer.feature.nowplaying.NowPlayingScreen
+import fyi.kiyori.modernmediaplayer.feature.video.VideoLibraryTab
 import fyi.kiyori.modernmediaplayer.feature.video.VideoPlayerScreen
+import fyi.kiyori.modernmediaplayer.feature.video.VideoTabColors
 import fyi.kiyori.modernmediaplayer.feature.themes.ThemesDialog
 import fyi.kiyori.modernmediaplayer.core.design.theme.KwTheme
 import fyi.kiyori.modernmediaplayer.core.design.theme.kwSkin
@@ -190,6 +192,7 @@ private fun KwPlayerScreen(controller: MediaController?) {
     var recentOnly by remember { mutableStateOf(false) }
     var unwatchedOnly by remember { mutableStateOf(false) }
     var unwatchedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var videoProgress by remember { mutableStateOf<Map<String, Pair<Long, Long>>>(emptyMap()) }
     var selectedFolderUri by remember { mutableStateOf<String?>(null) }
     var videoLayout by remember { mutableStateOf(0) } // 0: feed, 1: list, 2: grid
     var scanBusy by remember { mutableStateOf(false) }
@@ -252,6 +255,12 @@ private fun KwPlayerScreen(controller: MediaController?) {
             unwatchedUris = withContext(Dispatchers.IO) {
                 runCatching { fyi.kiyori.modernmediaplayer.data.database.KwDatabase.get(context).mediaDao().getUnwatchedUris().toSet() }
                     .getOrDefault(emptySet())
+            }
+            videoProgress = withContext(Dispatchers.IO) {
+                runCatching {
+                    fyi.kiyori.modernmediaplayer.data.database.KwDatabase.get(context).mediaDao().getProgress()
+                        .associate { it.uri to (it.lastPositionMs to it.durationMs) }
+                }.getOrDefault(emptyMap())
             }
         }
     }
@@ -358,7 +367,7 @@ private fun KwPlayerScreen(controller: MediaController?) {
                     }
                 }
 
-                if (searchExpanded) {
+                if (searchExpanded && tab != "Видео") {
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it },
@@ -394,37 +403,58 @@ private fun KwPlayerScreen(controller: MediaController?) {
                     }
                     Column(
                         Modifier.weight(1f).fillMaxWidth()
-                            .verticalScroll(tabScrollState)
-                            .padding(horizontal = if (skin == "amoled") 0.dp else 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .then(if (tab == "Видео") Modifier else Modifier.verticalScroll(tabScrollState))
+                            .then(
+                                if (tab == "Видео") Modifier
+                                else Modifier.padding(horizontal = if (skin == "amoled") 0.dp else 16.dp, vertical = 12.dp)
+                            ),
+                        verticalArrangement = if (tab == "Видео") Arrangement.Top else Arrangement.spacedBy(12.dp)
                     ) {
                     when (tab) {
                         "Видео" -> {
-                            PageTitle("Видео", "Видеофайлы из выбранных папок", colors)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf("Главная" to 0, "Список" to 1, "Сетка" to 2).forEach { (label, mode) ->
-                                    TextButton(
-                                        onClick = {
-                                            videoLayout = mode
-                                            settingsScope.launch { settingsRepository.setVideoLayout(mode) }
-                                        },
-                                        modifier = Modifier.weight(1f).background(
-                                            if (videoLayout == mode) colors.raised else Color.Transparent,
-                                            skinShape(skin)
-                                        )
-                                    ) {
-                                        Text(label, color = if (videoLayout == mode) colors.accent else colors.muted, fontSize = 12.sp)
-                                    }
-                                }
+                            val shownVideos = remember(
+                                media, query, sortNewest, favoritesOnly, favorites, recentOnly,
+                                history, selectedFolderUri, unwatchedOnly, unwatchedUris
+                            ) {
+                                filterMedia(
+                                    media.filter { it.isVideo }, query, sortNewest, favoritesOnly, favorites,
+                                    recentOnly, history.toSet(), selectedFolderUri, unwatchedOnly, unwatchedUris
+                                )
                             }
-                            LibraryControls(query, { query = it }, sortNewest, { sortNewest = it }, favoritesOnly, { favoritesOnly = it; recentOnly = false; unwatchedOnly = false }, recentOnly, { recentOnly = it; favoritesOnly = false; unwatchedOnly = false }, unwatchedOnly, { unwatchedOnly = it; favoritesOnly = false; recentOnly = false }, folders, selectedFolderUri, { selectedFolderUri = it }, colors)
-                            MediaList(
-                                items = filterMedia(media.filter { it.isVideo }, query, sortNewest, favoritesOnly, favorites, recentOnly, history.toSet(), selectedFolderUri, unwatchedOnly, unwatchedUris),
-                                favorites = favorites, colors = colors, skin = skin, grid = videoLayout == 2, feed = videoLayout == 0,
+                            VideoLibraryTab(
+                                items = shownVideos,
+                                totalVideos = media.count { it.isVideo },
+                                folders = folders.sorted(),
+                                favorites = favorites,
+                                progress = videoProgress,
+                                layout = videoLayout,
+                                onLayout = { mode ->
+                                    videoLayout = mode
+                                    settingsScope.launch { settingsRepository.setVideoLayout(mode) }
+                                },
+                                query = query,
+                                onQuery = { query = it },
+                                quick = when {
+                                    recentOnly -> 1
+                                    favoritesOnly -> 2
+                                    unwatchedOnly -> 3
+                                    else -> 0
+                                },
+                                onQuick = { value ->
+                                    recentOnly = value == 1
+                                    favoritesOnly = value == 2
+                                    unwatchedOnly = value == 3
+                                },
+                                sortNewest = sortNewest,
+                                onSortNewest = { sortNewest = it },
+                                selectedFolder = selectedFolderUri,
+                                onFolder = { selectedFolderUri = it },
+                                colors = VideoTabColors(colors.background, colors.surface, colors.raised, colors.accent, colors.text, colors.muted),
                                 onPlay = { item -> startLibraryItem(item, controller, { selectedUri = it.uri; selectedName = it.name; isVideoItem = it.isVideo; activePlayerScreen = if (it.isVideo) "video" else "audio"; playbackError = null }, context) },
-                                onFavorite = { item -> MediaLibrary.toggleFavorite(context, item.uri.toString()); media = media.toList() }
+                                onFavorite = { item -> MediaLibrary.toggleFavorite(context, item.uri.toString()); media = media.toList() },
+                                onOpenFile = { openFile.launch(arrayOf("video/*")) },
+                                modifier = Modifier.weight(1f)
                             )
-                            TextButton(onClick = { openFile.launch(arrayOf("video/*")) }) { Text("Открыть видеофайл", color = colors.accent) }
                         }
                         "Аудио" -> {
                             PageTitle("Аудио", "Музыкальная библиотека", colors)
