@@ -13,8 +13,8 @@ android {
         applicationId = "fyi.kiyori.modernmediaplayer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.3.12"
+        versionCode = 14
+        versionName = "0.3.13"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
