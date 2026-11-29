@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.ContentValues
 import android.content.Context
+import android.content.res.Configuration
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -84,6 +85,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
@@ -176,7 +178,11 @@ fun VideoPlayerScreen(
     // ---- ui state ----
     var controlsVisible by remember { mutableStateOf(true) }
     var locked by remember { mutableStateOf(false) }
-    var fullscreen by remember { mutableStateOf(true) }
+    // The screen follows the phone: landscape = immersive fullscreen, portrait = normal.
+    // The system auto-rotate setting is respected; the fullscreen button rotates by hand.
+    val configuration = LocalConfiguration.current
+    val fullscreen = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var orientationLock by remember { mutableStateOf(false) }
     var panelOpen by remember { mutableStateOf(false) }
     var inPip by remember { mutableStateOf(false) }
     var scrubbing by remember { mutableStateOf(false) }
@@ -330,7 +336,6 @@ fun VideoPlayerScreen(
         if (inPip) return@LaunchedEffect
         val insets = WindowInsetsControllerCompat(window, window.decorView)
         if (fullscreen) {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             insets.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             if (Build.VERSION.SDK_INT >= 28) {
                 window.attributes = window.attributes.apply {
@@ -342,8 +347,23 @@ fun VideoPlayerScreen(
             insets.hide(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             insets.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    fun toggleFullscreen() {
+        orientationLock = true
+        controlsVisible = true
+        activity?.requestedOrientation =
+            if (fullscreen) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    }
+    // After a manual rotation hand control back to the sensor, so turning the phone works again.
+    LaunchedEffect(orientationLock, configuration.orientation) {
+        if (orientationLock) {
+            delay(1200L)
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            orientationLock = false
         }
     }
 
@@ -667,10 +687,7 @@ fun VideoPlayerScreen(
                 locked = false
                 controlsVisible = true
             }
-            fullscreen -> {
-                fullscreen = false
-                controlsVisible = true
-            }
+            fullscreen -> toggleFullscreen()
             else -> onClose()
         }
     }
@@ -859,7 +876,7 @@ fun VideoPlayerScreen(
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { if (fullscreen) fullscreen = false else onClose() }) {
+                    IconButton(onClick = { if (fullscreen) toggleFullscreen() else onClose() }) {
                         Icon(Icons.Rounded.KeyboardArrowDown, "Свернуть", tint = Color.White, modifier = Modifier.size(32.dp))
                     }
                     Text(
@@ -926,7 +943,7 @@ fun VideoPlayerScreen(
                         IconButton(onClick = { enterPip() }) {
                             Icon(Icons.Rounded.PictureInPictureAlt, "Картинка в картинке", tint = Color.White, modifier = Modifier.size(22.dp))
                         }
-                        IconButton(onClick = { fullscreen = !fullscreen }) {
+                        IconButton(onClick = { toggleFullscreen() }) {
                             Icon(
                                 if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
                                 "Во весь экран", tint = Color.White
