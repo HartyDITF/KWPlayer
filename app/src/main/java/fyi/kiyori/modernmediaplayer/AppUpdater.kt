@@ -183,30 +183,23 @@ object AppUpdater {
         return handle
     }
 
-    fun install(activity: Activity, apk: File): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            !activity.packageManager.canRequestPackageInstalls()
-        ) {
-            activity.startActivity(
-                Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${activity.packageName}")
-                )
-            )
-            return false
+    /** Intent that opens the Android installer, or the "unknown sources" screen if not allowed yet. */
+    fun installIntent(context: android.content.Context, apk: File): Intent {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            return Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-
-        val apkUri = FileProvider.getUriForFile(
-            activity,
-            "${activity.packageName}.fileprovider",
-            apk
-        )
-        val intent = Intent(Intent.ACTION_VIEW).apply {
+        val apkUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apk)
+        return Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(apkUri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        activity.startActivity(intent)
-        return true
+    }
+
+    fun install(activity: Activity, apk: File): Boolean {
+        val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || activity.packageManager.canRequestPackageInstalls()
+        activity.startActivity(installIntent(activity, apk))
+        return canInstall
     }
 
     private fun compareVersions(first: String, second: String): Int {
