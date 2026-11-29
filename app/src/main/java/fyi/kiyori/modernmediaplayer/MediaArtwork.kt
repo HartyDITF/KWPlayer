@@ -32,7 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private object MediaArtworkCache {
-    val bitmaps = object : LruCache<String, Bitmap>(40 * 1024 * 1024) {
+    val bitmaps = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
 }
