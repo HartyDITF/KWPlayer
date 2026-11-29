@@ -307,6 +307,7 @@ fun VideoPlayerScreen(
                 if (wasKeepOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 window.attributes = window.attributes.apply { screenBrightness = originalBrightness }
+                window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
                 WindowInsetsControllerCompat(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
             }
             if (Build.VERSION.SDK_INT >= 31) {
@@ -336,11 +337,30 @@ fun VideoPlayerScreen(
                     layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 }
             }
-            insets.hide(WindowInsetsCompat.Type.systemBars())
+            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+            insets.hide(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
         } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             insets.show(WindowInsetsCompat.Type.systemBars())
         }
+    }
+
+    // Bars revealed by a swipe, the notification shade or a dialog come back after focus returns.
+    DisposableEffect(hostWindow, fullscreen, inPip) {
+        val w = hostWindow
+        val decor = w?.decorView
+        val listener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
+            if (hasFocus && fullscreen && !inPip && w != null) {
+                WindowInsetsControllerCompat(w, w.decorView).apply {
+                    systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    hide(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                }
+            }
+        }
+        decor?.viewTreeObserver?.addOnWindowFocusChangeListener(listener)
+        onDispose { decor?.viewTreeObserver?.removeOnWindowFocusChangeListener(listener) }
     }
 
     // ---- picture in picture ----
