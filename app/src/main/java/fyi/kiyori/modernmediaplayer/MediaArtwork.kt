@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -37,19 +38,26 @@ private object MediaArtworkCache {
 }
 
 @Composable
-fun MediaArtwork(item: LocalMediaItem, modifier: Modifier = Modifier, accent: Color, surface: Color) {
+fun MediaArtwork(
+    item: LocalMediaItem,
+    modifier: Modifier = Modifier,
+    accent: Color,
+    surface: Color,
+    large: Boolean = false,
+    corner: Dp = 11.dp
+) {
     val context = LocalContext.current
-    val cacheKey = item.uri.toString()
+    val cacheKey = if (large && item.isVideo) item.uri.toString() + "#L" else item.uri.toString()
     val bitmapState = produceState<Bitmap?>(MediaArtworkCache.bitmaps.get(cacheKey), cacheKey) {
         if (value == null) {
             value = withContext(Dispatchers.IO) {
-                MediaArtworkCache.bitmaps.get(cacheKey) ?: loadArtwork(context, item.uri, item.isVideo)?.also {
+                MediaArtworkCache.bitmaps.get(cacheKey) ?: loadArtwork(context, item.uri, item.isVideo, large)?.also {
                     MediaArtworkCache.bitmaps.put(cacheKey, it)
                 }
             }
         }
     }
-    Box(modifier.clip(RoundedCornerShape(11.dp)).background(surface), contentAlignment = Alignment.Center) {
+    Box(modifier.clip(RoundedCornerShape(corner)).background(surface), contentAlignment = Alignment.Center) {
         val bitmap = bitmapState.value
         if (bitmap != null) {
             Image(
@@ -64,10 +72,12 @@ fun MediaArtwork(item: LocalMediaItem, modifier: Modifier = Modifier, accent: Co
     }
 }
 
-private fun loadArtwork(context: Context, uri: Uri, isVideo: Boolean): Bitmap? {
+private fun loadArtwork(context: Context, uri: Uri, isVideo: Boolean, large: Boolean): Bitmap? {
+    val thumbW = if (large) 960 else 480
+    val thumbH = if (large) 540 else 270
     if (isVideo && Build.VERSION.SDK_INT >= 29) {
         runCatching {
-            context.contentResolver.loadThumbnail(uri, Size(480, 270), CancellationSignal())
+            context.contentResolver.loadThumbnail(uri, Size(thumbW, thumbH), CancellationSignal())
         }.getOrNull()?.let { return it }
     }
     val retriever = MediaMetadataRetriever()
@@ -84,7 +94,7 @@ private fun loadArtwork(context: Context, uri: Uri, isVideo: Boolean): Bitmap? {
     } finally {
         runCatching { retriever.release() }
     }
-    return bitmap?.let { downscale(it, if (isVideo) 480 else 360) }
+    return bitmap?.let { downscale(it, if (isVideo) thumbW else 360) }
 }
 
 private fun downscale(source: Bitmap, maxSide: Int): Bitmap {
