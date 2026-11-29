@@ -75,24 +75,103 @@ object AppUpdater {
         }.start()
     }
 
-    fun download(context: android.content.Context, release: KwRelease, onResult: (File?, String?) -> Unit) {
+    /** Cancels a running [download]. The partial file is kept, so the next start resumes it. */
+    class DownloadHandle {
+        @Volatile
+        internal var cancelled = false
+
+        fun cancel() {
+            cancelled = true
+        }
+    }
+
+    data class DownloadProgress(val downloaded: Long, val total: Long, val bytesPerSecond: Long) {
+        val fraction: Float get() = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+    }
+
+    /**
+     * Downloads the APK with progress. An interrupted download (no network, cancel) leaves a
+     * ".part" file and the next call continues from the same byte, not from zero.
+     */
+    fun download(
+        context: android.content.Context,
+        release: KwRelease,
+        onProgress: (DownloadProgress) -> Unit,
+        onResult: (File?, String?) -> Unit
+    ): DownloadHandle {
+        val handle = DownloadHandle()
         Thread {
             var connection: HttpURLConnection? = null
             try {
+                val part = File(context.cacheDir, "KWPlayer-update.apk.part")
+                val apk = File(context.cacheDir, "KWPlayer-update.apk")
+                val expected = release.apkSize
+                if (expected > 0L && part.length() > expected) part.delete()
+                var offset = if (expected > 0L) part.length() else 0L
+                if (expected <= 0L) part.delete()
+
+                if (expected > 0L && offset == expected) {
+                    apk.delete()
+                    if (!part.renameTo(apk)) error("Не удалось сохранить APK")
+                    mainHandler.post { onProgress(DownloadProgress(expected, expected, 0L)); onResult(apk, null) }
+                    return@Thread
+                }
+
                 connection = (URL(release.apkUrl).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 15_000
                     readTimeout = 30_000
                     setRequestProperty("User-Agent", "KW-Player-Android")
+                    if (offset > 0L) setRequestProperty("Range", "bytes=$offset-")
                 }
-                if (connection.responseCode !in 200..299) {
-                    error("Не удалось скачать APK: HTTP ${connection.responseCode}")
+                val code = connection.responseCode
+                if (code == 416) {
+                    part.delete()
+                    error("Загрузка сброшена, нажмите «Скачать» ещё раз")
                 }
-                val apk = File(context.cacheDir, "KWPlayer-update.apk")
-                connection.inputStream.use { input ->
-                    apk.outputStream().use { output -> input.copyTo(output) }
+                if (code !in 200..299) error("Не удалось скачать APK: HTTP $code")
+                val resumed = code == 206 && offset > 0L
+                if (!resumed) offset = 0L
+                val total = if (expected > 0L) expected else offset + connection.contentLengthLong.coerceAtLeast(0L)
+
+                var downloaded = offset
+                var lastEmit = 0L
+                var windowStart = System.nanoTime()
+                var windowBytes = 0L
+                var speed = 0L
+                java.io.FileOutputStream(part, resumed).use { output ->
+                    connection.inputStream.use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (!handle.cancelled) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            downloaded += read
+                            windowBytes += read
+                            val now = System.nanoTime()
+                            if (now - lastEmit >= 200_000_000L) {
+                                val elapsed = (now - windowStart) / 1_000_000_000.0
+                                if (elapsed >= 0.5) {
+                                    speed = (windowBytes / elapsed).toLong()
+                                    windowStart = now
+                                    windowBytes = 0L
+                                }
+                                lastEmit = now
+                                val snapshot = DownloadProgress(downloaded, total, speed)
+                                mainHandler.post { onProgress(snapshot) }
+                            }
+                        }
+                    }
                 }
-                if (!apk.isFile || apk.length() == 0L) error("Скачанный APK пуст")
-                mainHandler.post { onResult(apk, null) }
+                if (handle.cancelled) {
+                    mainHandler.post { onResult(null, "Загрузка приостановлена") }
+                    return@Thread
+                }
+                if (total > 0L && part.length() != total) error("Соединение прервано, загрузка продолжится с места остановки")
+                if (part.length() == 0L) error("Скачанный APK пуст")
+                apk.delete()
+                if (!part.renameTo(apk)) error("Не удалось сохранить APK")
+                val done = DownloadProgress(apk.length(), apk.length(), speed)
+                mainHandler.post { onProgress(done); onResult(apk, null) }
             } catch (error: Exception) {
                 mainHandler.post {
                     onResult(null, error.message ?: "Ошибка загрузки APK")
@@ -101,6 +180,7 @@ object AppUpdater {
                 connection?.disconnect()
             }
         }.start()
+        return handle
     }
 
     fun install(activity: Activity, apk: File): Boolean {
