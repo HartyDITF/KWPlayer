@@ -26,7 +26,8 @@ data class KwSettings(
     val videoSideFieldMode: Int = 0,
     val videoSideFieldCustomColorArgb: Int = 0xFF202020.toInt(),
     val keepScreenOn: Boolean = true,
-    val seekIntervalSeconds: Int = 10
+    val seekIntervalSeconds: Int = 10,
+    val autoUpdateEnabled: Boolean = false
 )
 
 class KwSettingsRepository(context: Context) {
@@ -48,7 +49,8 @@ class KwSettingsRepository(context: Context) {
             videoSideFieldMode = (it[VIDEO_SIDE_FIELD_MODE] ?: 0).coerceIn(0, 4),
             videoSideFieldCustomColorArgb = it[VIDEO_SIDE_FIELD_CUSTOM_COLOR] ?: 0xFF202020.toInt(),
             keepScreenOn = it[KEEP_SCREEN_ON] ?: true,
-            seekIntervalSeconds = when (it[SEEK_INTERVAL_SECONDS]) { 5, 10, 15, 30 -> it[SEEK_INTERVAL_SECONDS]!!; else -> 10 }
+            seekIntervalSeconds = when (it[SEEK_INTERVAL_SECONDS]) { 5, 10, 15, 30 -> it[SEEK_INTERVAL_SECONDS]!!; else -> 10 },
+            autoUpdateEnabled = it[AUTO_UPDATE] ?: false
         )
     }
 
@@ -78,7 +80,10 @@ class KwSettingsRepository(context: Context) {
         store.edit { it[SEEK_INTERVAL_SECONDS] = if (value in listOf(5, 10, 15, 30)) value else 10 }
     }
 
+    suspend fun setAutoUpdateEnabled(enabled: Boolean) { store.edit { it[AUTO_UPDATE] = enabled } }
+
     private companion object {
+        val AUTO_UPDATE = booleanPreferencesKey("auto_update_enabled")
         val VIDEO_ASPECT_MODE = intPreferencesKey("video_aspect_mode")
         val VIDEO_SIDE_FIELD_MODE = intPreferencesKey("video_side_field_mode")
         val VIDEO_SIDE_FIELD_CUSTOM_COLOR = intPreferencesKey("video_side_field_custom_color")
