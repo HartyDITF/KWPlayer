@@ -1,7 +1,13 @@
 package fyi.kiyori.modernmediaplayer
 
 import android.content.Context
+import android.Manifest
+import android.content.ContentUris
+import android.content.pm.PackageManager
 import android.database.Cursor
+import android.os.Build
+import android.provider.MediaStore
+import androidx.core.content.ContextCompat
 import android.net.Uri
 import android.provider.DocumentsContract
 import org.json.JSONArray
@@ -72,9 +78,77 @@ object MediaLibrary {
         prefs.edit().putStringSet(FOLDERS, values).apply()
     }
 
+    private const val DEVICE_SCAN = "device_scan"
+
+    /** True when the user chose "all video and music on this phone" instead of picking folders. */
+    fun deviceScanEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(DEVICE_SCAN, false)
+
+    fun setDeviceScanEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(DEVICE_SCAN, enabled).apply()
+    }
+
+    fun devicePermissions(): Array<String> =
+        if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO)
+        else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+
+    fun hasDeviceAccess(context: Context): Boolean =
+        devicePermissions().all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
+
+    /** Every video and music file known to Android's media index, without choosing folders. */
+    fun scanDevice(context: Context): List<LocalMediaItem> {
+        val resolver = context.contentResolver
+        val result = ArrayList<LocalMediaItem>()
+        fun query(collection: Uri, selection: String?, defaultMime: String) {
+            val projection = arrayOf(
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.MIME_TYPE,
+                MediaStore.MediaColumns.SIZE,
+                MediaStore.MediaColumns.DATE_MODIFIED
+            )
+            try {
+                resolver.query(collection, projection, selection, null, null)?.use { rows ->
+                    val idCol = rows.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                    val nameCol = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                    val mimeCol = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
+                    val sizeCol = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+                    val dateCol = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+                    while (rows.moveToNext()) {
+                        val name = rows.getString(nameCol) ?: continue
+                        val mime = rows.getString(mimeCol)?.takeIf { it.isNotBlank() } ?: defaultMime
+                        result += LocalMediaItem(
+                            ContentUris.withAppendedId(collection, rows.getLong(idCol)),
+                            name, mime, rows.getLong(sizeCol), rows.getLong(dateCol) * 1000L
+                        )
+                    }
+                }
+            } catch (_: SecurityException) {
+                // Permission was revoked in system settings.
+            } catch (_: Exception) {
+                // A broken media index must not stop the rest of the scan.
+            }
+        }
+        query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, null, "video/*")
+        query(
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            "${MediaStore.Audio.AudioColumns.IS_RINGTONE} = 0 AND ${MediaStore.Audio.AudioColumns.IS_NOTIFICATION} = 0 AND ${MediaStore.Audio.AudioColumns.IS_ALARM} = 0",
+            "audio/*"
+        )
+        return result
+    }
+
     fun scan(context: Context): List<LocalMediaItem> {
         val resolver = context.contentResolver
         val found = LinkedHashMap<String, LocalMediaItem>()
+        // Files already found through the media index are not added a second time from a folder.
+        val seen = HashSet<String>()
+        if (deviceScanEnabled(context) && hasDeviceAccess(context)) {
+            scanDevice(context).forEach { item ->
+                found[item.uri.toString()] = item
+                seen += "${item.name}|${item.size}"
+            }
+        }
         val queue = ArrayDeque<Triple<Uri, String, Int>>()
         folders(context).forEach { raw ->
             runCatching {
@@ -117,9 +191,10 @@ object MediaLibrary {
                         if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                             queue.add(Triple(treeUri, id, depth + 1))
                         } else if (mime.startsWith("video/") || mime.startsWith("audio/")) {
+                            val size = if (sizeCol >= 0 && !rows.isNull(sizeCol)) rows.getLong(sizeCol) else 0L
+                            if (seen.contains("$name|$size")) continue
                             found[childUri.toString()] = LocalMediaItem(
-                                childUri, name, mime,
-                                if (sizeCol >= 0 && !rows.isNull(sizeCol)) rows.getLong(sizeCol) else 0L,
+                                childUri, name, mime, size,
                                 if (modifiedCol >= 0 && !rows.isNull(modifiedCol)) rows.getLong(modifiedCol) else 0L
                             )
                         }

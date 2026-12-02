@@ -199,7 +199,7 @@ private fun KwPlayerScreen(controller: MediaController?) {
     var selectedFolderUri by remember { mutableStateOf<String?>(null) }
     var videoLayout by remember { mutableStateOf(0) } // 0: feed, 1: list, 2: grid
     var scanBusy by remember { mutableStateOf(false) }
-    var scanMessage by remember { mutableStateOf("Добавь папку и запусти сканирование.") }
+    var scanMessage by remember { mutableStateOf("Включите «Все видео и вся музыка» или добавьте папку.") }
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var selectedName by remember { mutableStateOf<String?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
@@ -257,6 +257,15 @@ private fun KwPlayerScreen(controller: MediaController?) {
         val stored = withContext(Dispatchers.IO) { MediaLibrary.loadFromRoom(context) }
         if (stored.isNotEmpty()) media = stored
         else withContext(Dispatchers.IO) { MediaLibrary.saveToRoom(context, media) }
+        // The library is refreshed on every launch, so new and deleted files show up by themselves.
+        if (MediaLibrary.folders(context).isNotEmpty() || (MediaLibrary.deviceScanEnabled(context) && MediaLibrary.hasDeviceAccess(context))) {
+            scanBusy = true
+            scanMessage = "Обновляем медиатеку…"
+            val fresh = withContext(Dispatchers.IO) { MediaLibrary.scan(context) }
+            media = fresh
+            scanBusy = false
+            scanMessage = "Найдено файлов: ${fresh.size}"
+        }
     }
 
     LaunchedEffect(context, controller, activePlayerScreen, isPlaying) {
@@ -271,6 +280,31 @@ private fun KwPlayerScreen(controller: MediaController?) {
                         .associate { it.uri to (it.lastPositionMs to it.durationMs) }
                 }.getOrDefault(emptyMap())
             }
+        }
+    }
+
+    var deviceScan by remember { mutableStateOf(MediaLibrary.deviceScanEnabled(context)) }
+    fun startScan(message: String = "Идёт поиск аудио и видео…") {
+        if (scanBusy) return
+        scanBusy = true
+        scanMessage = message
+        Thread {
+            val result = MediaLibrary.scan(context)
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                media = result
+                scanBusy = false
+                scanMessage = "Найдено файлов: ${result.size}"
+            }
+        }.start()
+    }
+    val devicePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (MediaLibrary.hasDeviceAccess(context)) {
+            MediaLibrary.setDeviceScanEnabled(context, true)
+            deviceScan = true
+            startScan("Ищем всё видео и музыку на телефоне…")
+        } else {
+            deviceScan = false
+            scanMessage = "Без доступа к медиафайлам нельзя просканировать весь телефон. Разрешите его в настройках Android."
         }
     }
 
@@ -491,21 +525,38 @@ private fun KwPlayerScreen(controller: MediaController?) {
                         "Обзор" -> {
                             PageTitle("Обзор", "Папки, история и избранное", colors)
                             Panel(skin, colors) {
-                                Text("ПАПКИ", color = colors.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                Text("Доступ только к папкам, которые ты выбрал. Сканирование запускается вручную.", color = colors.muted, fontSize = 12.sp)
-                                ActionButton(colors, "Добавить папку") { openFolder.launch(null) }
-                                ActionButton(colors, if (scanBusy) "Сканирование…" else "Сканировать медиатеку", enabled = !scanBusy) {
-                                    scanBusy = true
-                                    scanMessage = "Идёт поиск аудио и видео…"
-                                    Thread {
-                                        val result = MediaLibrary.scan(context)
-                                        android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                            media = result
-                                            scanBusy = false
-                                            scanMessage = "Найдено файлов: ${result.size}"
+                                Text("ВСЁ НА ТЕЛЕФОНЕ", color = colors.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Все видео и вся музыка", color = colors.text, fontSize = 14.sp)
+                                        Text(
+                                            "Одним действием: без выбора папок. Список обновляется при каждом запуске приложения.",
+                                            color = colors.muted, fontSize = 11.sp
+                                        )
+                                    }
+                                    Switch(
+                                        checked = deviceScan,
+                                        onCheckedChange = { enabled ->
+                                            if (!enabled) {
+                                                MediaLibrary.setDeviceScanEnabled(context, false)
+                                                deviceScan = false
+                                                startScan()
+                                            } else if (MediaLibrary.hasDeviceAccess(context)) {
+                                                MediaLibrary.setDeviceScanEnabled(context, true)
+                                                deviceScan = true
+                                                startScan("Ищем всё видео и музыку на телефоне…")
+                                            } else {
+                                                devicePermission.launch(MediaLibrary.devicePermissions())
+                                            }
                                         }
-                                    }.start()
+                                    )
                                 }
+                            }
+                            Panel(skin, colors) {
+                                Text("ПАПКИ", color = colors.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text("Либо выберите отдельные папки. Библиотека обновляется при каждом запуске и по кнопке.", color = colors.muted, fontSize = 12.sp)
+                                ActionButton(colors, "Добавить папку") { openFolder.launch(null) }
+                                ActionButton(colors, if (scanBusy) "Сканирование…" else "Сканировать медиатеку", enabled = !scanBusy) { startScan() }
                                 Text(scanMessage, color = colors.muted, fontSize = 11.sp)
                                 folders.forEach { folder ->
                                     Row(verticalAlignment = Alignment.CenterVertically) {

@@ -331,24 +331,20 @@ fun VideoPlayerScreen(
         else window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { }
     }
-    LaunchedEffect(activity, fullscreen, inPip) {
+    // The system bars are hidden in both orientations; a swipe from the edge shows them briefly.
+    LaunchedEffect(activity, inPip) {
         val window = hostWindow ?: return@LaunchedEffect
         if (inPip) return@LaunchedEffect
         val insets = WindowInsetsControllerCompat(window, window.decorView)
-        if (fullscreen) {
-            insets.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (Build.VERSION.SDK_INT >= 28) {
-                window.attributes = window.attributes.apply {
-                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                }
+        insets.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
-            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
-            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-            insets.hide(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-        } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
-            insets.show(WindowInsetsCompat.Type.systemBars())
         }
+        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+        insets.hide(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
     }
 
     fun toggleFullscreen() {
@@ -368,11 +364,11 @@ fun VideoPlayerScreen(
     }
 
     // Bars revealed by a swipe, the notification shade or a dialog come back after focus returns.
-    DisposableEffect(hostWindow, fullscreen, inPip) {
+    DisposableEffect(hostWindow, inPip) {
         val w = hostWindow
         val decor = w?.decorView
         val listener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
-            if (hasFocus && fullscreen && !inPip && w != null) {
+            if (hasFocus && !inPip && w != null) {
                 WindowInsetsControllerCompat(w, w.decorView).apply {
                     systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                     hide(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
