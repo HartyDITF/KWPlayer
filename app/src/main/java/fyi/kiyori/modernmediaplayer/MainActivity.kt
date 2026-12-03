@@ -1,5 +1,9 @@
 package fyi.kiyori.modernmediaplayer
 
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+
 import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
