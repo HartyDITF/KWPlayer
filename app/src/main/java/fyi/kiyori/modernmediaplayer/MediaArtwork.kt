@@ -72,6 +72,15 @@ fun MediaArtwork(
     }
 }
 
+/** Cover of an audio file (or video preview) through the shared cache; null when there is none. */
+suspend fun loadArtworkBitmap(context: Context, uri: Uri, isVideo: Boolean = false): Bitmap? =
+    withContext(Dispatchers.IO) {
+        val key = uri.toString()
+        MediaArtworkCache.bitmaps.get(key) ?: loadArtwork(context, uri, isVideo, false)?.also {
+            MediaArtworkCache.bitmaps.put(key, it)
+        }
+    }
+
 private fun loadArtwork(context: Context, uri: Uri, isVideo: Boolean, large: Boolean): Bitmap? {
     val thumbW = if (large) 960 else 480
     val thumbH = if (large) 540 else 270

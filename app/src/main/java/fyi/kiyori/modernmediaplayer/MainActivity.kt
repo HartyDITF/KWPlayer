@@ -752,7 +752,9 @@ private fun KwPlayerScreen(controller: MediaController?) {
                             selectedName = null
                             playbackError = null
                         },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        artworkUri = selectedUri,
+                        isVideo = isVideoItem
                     )
                 }
 
@@ -1061,7 +1063,9 @@ private fun formatBytes(size: Long): String = when {
 private fun MiniPlayback(
     colors: PlayerColors, title: String?, playing: Boolean,
     onOpen: () -> Unit, onToggle: () -> Unit, onStop: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    artworkUri: android.net.Uri? = null,
+    isVideo: Boolean = false
 ) {
     Row(
         modifier.fillMaxWidth()
@@ -1070,10 +1074,24 @@ private fun MiniPlayback(
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("♫", color = colors.accent, fontSize = 22.sp)
-        Text(title ?: "Воспроизведение", color = colors.text, modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-            maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
-        TextButton(onClick = onToggle) { Text(if (playing) "Ⅱ" else "▶", color = colors.accent) }
-        TextButton(onClick = onStop) { Text("×", color = colors.muted) }
+        if (artworkUri != null) {
+            MediaArtwork(
+                item = LocalMediaItem(artworkUri, title ?: "", if (isVideo) "video/*" else "audio/*", 0L, 0L),
+                modifier = Modifier.size(44.dp), accent = colors.accent, surface = colors.raised, corner = 6.dp
+            )
+        } else {
+            Text("♫", color = colors.accent, fontSize = 22.sp)
+        }
+        Text(title ?: "Воспроизведение", color = colors.text, modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+            maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        androidx.compose.material3.IconButton(onClick = onToggle) {
+            androidx.compose.material3.Icon(
+                if (playing) androidx.compose.material.icons.Icons.Rounded.Pause else androidx.compose.material.icons.Icons.Rounded.PlayArrow,
+                if (playing) "Пауза" else "Играть", tint = colors.text
+            )
+        }
+        androidx.compose.material3.IconButton(onClick = onStop) {
+            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Close, "Остановить", tint = colors.muted)
+        }
     }
 }
