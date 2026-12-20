@@ -125,7 +125,9 @@ internal fun VideoLibraryTab(
     val folderLabels = remember(items, folders) {
         val labels = folders.associateWith { MediaLibrary.folderLabel(it) }
         items.associate { item ->
-            item.uri.toString() to folders.firstOrNull { MediaLibrary.isInFolder(item.uri, it) }?.let { labels[it] } ?: item.folder.substringAfterLast('/').ifEmpty { null }
+            val label: String? = folders.firstOrNull { MediaLibrary.isInFolder(item.uri, it) }?.let { labels[it] }
+                ?: item.folder.substringAfterLast('/').ifEmpty { null }
+            item.uri.toString() to label
         }
     }
 
