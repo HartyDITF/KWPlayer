@@ -65,6 +65,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,6 +103,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import fyi.kiyori.modernmediaplayer.data.settings.KwSettingsRepository
+import fyi.kiyori.modernmediaplayer.feature.library.FolderBrowser
 import fyi.kiyori.modernmediaplayer.feature.nowplaying.NowPlayingScreen
 import fyi.kiyori.modernmediaplayer.feature.video.VideoLibraryTab
 import fyi.kiyori.modernmediaplayer.feature.video.VideoPlayerScreen
@@ -462,12 +464,12 @@ private fun KwPlayerScreen(controller: MediaController?) {
                     }
                     Column(
                         Modifier.weight(1f).fillMaxWidth()
-                            .then(if (tab == "Видео") Modifier else Modifier.verticalScroll(tabScrollState))
+                            .then(if (tab == "Видео" || tab == "Аудио") Modifier else Modifier.verticalScroll(tabScrollState))
                             .then(
-                                if (tab == "Видео") Modifier
+                                if (tab == "Видео" || tab == "Аудио") Modifier
                                 else Modifier.padding(horizontal = if (skin == "amoled") 0.dp else 16.dp, vertical = 12.dp)
                             ),
-                        verticalArrangement = if (tab == "Видео") Arrangement.Top else Arrangement.spacedBy(12.dp)
+                        verticalArrangement = if (tab == "Видео" || tab == "Аудио") Arrangement.Top else Arrangement.spacedBy(12.dp)
                     ) {
                     when (tab) {
                         "Видео" -> {
@@ -509,22 +511,52 @@ private fun KwPlayerScreen(controller: MediaController?) {
                                 selectedFolder = selectedFolderUri,
                                 onFolder = { selectedFolderUri = it },
                                 colors = VideoTabColors(colors.background, colors.surface, colors.raised, colors.accent, colors.text, colors.muted),
-                                onPlay = { item -> startLibraryItem(item, controller, { selectedUri = it.uri; selectedName = it.name; isVideoItem = it.isVideo; activePlayerScreen = if (it.isVideo) "video" else "audio"; playbackError = null }, context) },
+                                onPlay = { item -> startLibraryItem(item, controller, { selectedUri = it.uri; selectedName = MediaTitles.title(it); isVideoItem = it.isVideo; activePlayerScreen = if (it.isVideo) "video" else "audio"; playbackError = null }, context) },
+                                onPlayQueue = { item, queue -> startLibraryItem(item, controller, { selectedUri = it.uri; selectedName = MediaTitles.title(it); isVideoItem = true; activePlayerScreen = "video"; playbackError = null }, context, queue) },
+                                onPlayAll = { list, shuffle -> list.firstOrNull()?.let { first -> startLibraryItem((if (shuffle) list.random() else first), controller, { selectedUri = it.uri; selectedName = MediaTitles.title(it); isVideoItem = true; activePlayerScreen = "video"; playbackError = null }, context, list, shuffle) } },
                                 onFavorite = { item -> MediaLibrary.toggleFavorite(context, item.uri.toString()); media = media.toList() },
                                 onOpenFile = { openFile.launch(arrayOf("video/*")) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
                         "Аудио" -> {
-                            PageTitle("Аудио", "Музыкальная библиотека", colors)
-                            LibraryControls(query, { query = it }, sortNewest, { sortNewest = it }, favoritesOnly, { favoritesOnly = it; recentOnly = false; unwatchedOnly = false }, recentOnly, { recentOnly = it; favoritesOnly = false; unwatchedOnly = false }, unwatchedOnly, { unwatchedOnly = it; favoritesOnly = false; recentOnly = false }, folders, selectedFolderUri, { selectedFolderUri = it }, colors, showUnwatched = false)
-                            MediaList(
-                                items = filterMedia(media.filter { it.isAudio }, query, sortNewest, favoritesOnly, favorites, recentOnly, history.toSet(), selectedFolderUri),
-                                favorites = favorites, colors = colors, skin = skin,
-                                onPlay = { item -> startLibraryItem(item, controller, { selectedUri = it.uri; selectedName = it.name; isVideoItem = false; activePlayerScreen = "audio"; playbackError = null }, context) },
-                                onFavorite = { item -> MediaLibrary.toggleFavorite(context, item.uri.toString()); media = media.toList() }
-                            )
-                            TextButton(onClick = { openFile.launch(arrayOf("audio/*")) }) { Text("Открыть аудиофайл", color = colors.accent) }
+                            var audioFolders by rememberSaveable { mutableStateOf(false) }
+                            val shownAudio = remember(media, query, sortNewest, favoritesOnly, favorites, recentOnly, history, selectedFolderUri) {
+                                filterMedia(media.filter { it.isAudio }, query, sortNewest, favoritesOnly, favorites, recentOnly, history.toSet(), selectedFolderUri)
+                            }
+                            val playAudio: (LocalMediaItem, List<LocalMediaItem>?, Boolean) -> Unit = { item, queue, shuffle ->
+                                startLibraryItem(item, controller, { selectedUri = it.uri; selectedName = MediaTitles.title(it); isVideoItem = false; activePlayerScreen = "audio"; playbackError = null }, context, queue, shuffle)
+                            }
+                            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                PageTitle("Аудио", "Музыкальная библиотека", colors)
+                                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Все треки", color = if (!audioFolders) colors.background else colors.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.background(if (!audioFolders) colors.accent else colors.raised, RoundedCornerShape(50)).clickable { audioFolders = false }.padding(horizontal = 14.dp, vertical = 7.dp))
+                                    Text("Папки", color = if (audioFolders) colors.background else colors.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.background(if (audioFolders) colors.accent else colors.raised, RoundedCornerShape(50)).clickable { audioFolders = true }.padding(horizontal = 14.dp, vertical = 7.dp))
+                                }
+                            }
+                            if (audioFolders) {
+                                FolderBrowser(
+                                    items = shownAudio, video = false,
+                                    colors = VideoTabColors(colors.background, colors.surface, colors.raised, colors.accent, colors.text, colors.muted),
+                                    onPlay = { item, queue -> playAudio(item, queue, false) },
+                                    onPlayAll = { list, shuffle -> list.firstOrNull()?.let { playAudio(if (shuffle) list.random() else it, list, shuffle) } },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else {
+                                Column(
+                                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    LibraryControls(query, { query = it }, sortNewest, { sortNewest = it }, favoritesOnly, { favoritesOnly = it; recentOnly = false; unwatchedOnly = false }, recentOnly, { recentOnly = it; favoritesOnly = false; unwatchedOnly = false }, unwatchedOnly, { unwatchedOnly = it; favoritesOnly = false; recentOnly = false }, folders, selectedFolderUri, { selectedFolderUri = it }, colors, showUnwatched = false)
+                                    MediaList(
+                                        items = shownAudio,
+                                        favorites = favorites, colors = colors, skin = skin,
+                                        onPlay = { item -> playAudio(item, null, false) },
+                                        onFavorite = { item -> MediaLibrary.toggleFavorite(context, item.uri.toString()); media = media.toList() }
+                                    )
+                                    TextButton(onClick = { openFile.launch(arrayOf("audio/*")) }) { Text("Открыть аудиофайл", color = colors.accent) }
+                                }
+                            }
                         }
                         "Обзор" -> {
                             PageTitle("Обзор", "Папки, история и избранное", colors)
@@ -577,7 +609,7 @@ private fun KwPlayerScreen(controller: MediaController?) {
                                 Text("ИЗБРАННОЕ", color = colors.accent, fontWeight = FontWeight.Bold)
                                 MediaList(
                                     media.filter { favorites.contains(it.uri.toString()) }, favorites, colors, skin,
-                                    onPlay = { item -> startLibraryItem(item, controller, { selectedUri = it.uri; selectedName = it.name; isVideoItem = it.isVideo; activePlayerScreen = if (it.isVideo) "video" else "audio"; playbackError = null }, context) },
+                                    onPlay = { item -> startLibraryItem(item, controller, { selectedUri = it.uri; selectedName = MediaTitles.title(it); isVideoItem = it.isVideo; activePlayerScreen = if (it.isVideo) "video" else "audio"; playbackError = null }, context) },
                                     onFavorite = { item -> MediaLibrary.toggleFavorite(context, item.uri.toString()); media = media.toList() }
                                 )
                             }
@@ -589,7 +621,7 @@ private fun KwPlayerScreen(controller: MediaController?) {
                                         TextButton(onClick = {
                                             startLibraryItem(item, controller, {
                                                 selectedUri = it.uri
-                                                selectedName = it.name
+                                                selectedName = MediaTitles.title(it)
                                                 isVideoItem = it.isVideo
                                                 activePlayerScreen = if (it.isVideo) "video" else "audio"
                                                 playbackError = null
@@ -820,25 +852,40 @@ private fun startLibraryItem(
     item: LocalMediaItem,
     controller: MediaController?,
     onSelected: (LocalMediaItem) -> Unit,
-    context: android.content.Context
+    context: android.content.Context,
+    queue: List<LocalMediaItem>? = null,
+    shuffle: Boolean = false
 ) {
     onSelected(item)
     MediaLibrary.addHistory(context, item.uri.toString())
-    controller?.let { player ->
-        val queue = MediaLibrary.loadItems(context)
-            .filter { if (item.isAudio) it.isAudio else it.isVideo }
+    val player = controller ?: return
+    val appContext = context.applicationContext
+    Thread {
+        val source = (queue ?: MediaLibrary.loadItems(appContext)
+            .filter { if (item.isAudio) it.isAudio else it.isVideo })
             .take(500)
-        val safeQueue = if (queue.any { it.uri == item.uri }) queue else listOf(item)
+        val safeQueue = if (source.any { it.uri == item.uri }) source else listOf(item)
         val startIndex = safeQueue.indexOfFirst { it.uri == item.uri }.coerceAtLeast(0)
-        val mediaItems = safeQueue.map { entry ->
+        val current = if (item.isAudio) MediaTitles.withTags(appContext, item) else item
+        val mediaItems = safeQueue.mapIndexed { index, raw ->
+            val entry = if (index == startIndex) current else raw
             MediaItem.Builder().setUri(entry.uri)
-                .setMediaMetadata(MediaMetadata.Builder().setTitle(entry.name).setArtist("KW Player").build())
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(MediaTitles.title(entry))
+                        .setArtist(entry.artist.ifBlank { null })
+                        .setAlbumTitle(entry.album.ifBlank { null })
+                        .build()
+                )
                 .build()
         }
-        player.setMediaItems(mediaItems, startIndex, 0L)
-        player.prepare()
-        player.play()
-    }
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            player.shuffleModeEnabled = shuffle
+            player.setMediaItems(mediaItems, startIndex, 0L)
+            player.prepare()
+            player.play()
+        }
+    }.start()
 }
 
 private fun filterMedia(
@@ -991,7 +1038,7 @@ private fun MediaList(
                     ) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
-                                item.name,
+                                MediaTitles.title(item),
                                 color = colors.text,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -1028,7 +1075,7 @@ private fun MediaList(
             gridItems(items.take(500), key = { it.uri.toString() }) { item ->
                 Column(Modifier.fillMaxWidth().background(colors.surface, skinShape(skin)).clickable { onPlay(item) }.padding(9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     MediaArtwork(item = item, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f), accent = colors.accent, surface = colors.raised)
-                    Text(item.name, color = colors.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(MediaTitles.title(item), color = colors.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(listOfNotNull(if (item.size > 0) formatBytes(item.size) else null, item.mimeType.substringAfter("/").uppercase(Locale.ROOT)).joinToString(" · "), color = colors.muted, fontSize = 9.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         TextButton(onClick = { onFavorite(item) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text(if (favorites.contains(item.uri.toString())) "★" else "☆", color = colors.accent, fontSize = 18.sp) }
@@ -1042,8 +1089,13 @@ private fun MediaList(
                 Row(Modifier.fillMaxWidth().background(colors.surface, skinShape(skin)).clickable { onPlay(item) }.padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                     MediaArtwork(item = item, modifier = Modifier.size(if (item.isVideo) 116.dp else 68.dp, 68.dp), accent = colors.accent, surface = colors.raised)
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(item.name, color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(listOfNotNull(if (item.size > 0) formatBytes(item.size) else null, item.mimeType.substringAfter("/").uppercase(Locale.ROOT)).joinToString(" · "), color = colors.muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(MediaTitles.title(item), color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        val rowTags = MediaTitles.rememberTags(item)
+                        Text(
+                            if (item.isAudio) MediaTitles.subtitle(item, rowTags)
+                            else listOfNotNull(MediaTitles.folderName(item).ifBlank { null }, if (item.size > 0) formatBytes(item.size) else null).joinToString(" · "),
+                            color = colors.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
                         if (item.isVideo) Text("ВИДЕО", color = colors.accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
