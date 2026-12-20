@@ -44,7 +44,7 @@ class KwSettingsRepository(context: Context) {
             },
             accentArgb = it[ACCENT] ?: 0xFFFF8F1F.toInt(),
             backgroundPlaybackEnabled = it[BACKGROUND_PLAYBACK] ?: false,
-            videoLayout = (it[VIDEO_LAYOUT] ?: 0).coerceIn(0, 2),
+            videoLayout = (it[VIDEO_LAYOUT] ?: 0).coerceIn(0, 3),
             videoAspectMode = when (it[VIDEO_ASPECT_MODE]) { 0, 3, 4, 5 -> it[VIDEO_ASPECT_MODE]!!; else -> 0 },
             videoSideFieldMode = (it[VIDEO_SIDE_FIELD_MODE] ?: 0).coerceIn(0, 4),
             videoSideFieldCustomColorArgb = it[VIDEO_SIDE_FIELD_CUSTOM_COLOR] ?: 0xFF202020.toInt(),
@@ -61,7 +61,7 @@ class KwSettingsRepository(context: Context) {
     }
 
     suspend fun setVideoLayout(value: Int) {
-        store.edit { it[VIDEO_LAYOUT] = value.coerceIn(0, 2) }
+        store.edit { it[VIDEO_LAYOUT] = value.coerceIn(0, 3) }
     }
 
     suspend fun setVideoAspectMode(value: Int) {

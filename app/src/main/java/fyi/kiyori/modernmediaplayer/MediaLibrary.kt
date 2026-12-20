@@ -23,7 +23,12 @@ data class LocalMediaItem(
     val name: String,
     val mimeType: String,
     val size: Long,
-    val modified: Long
+    val modified: Long,
+    /** Folder path relative to the storage root, e.g. "Movies/Anime". Empty when unknown. */
+    val folder: String = "",
+    val title: String = "",
+    val artist: String = "",
+    val album: String = ""
 ) {
     val isVideo: Boolean get() = mimeType.startsWith("video/")
     val isAudio: Boolean get() = mimeType.startsWith("audio/")
@@ -99,14 +104,22 @@ object MediaLibrary {
     fun scanDevice(context: Context): List<LocalMediaItem> {
         val resolver = context.contentResolver
         val result = ArrayList<LocalMediaItem>()
-        fun query(collection: Uri, selection: String?, defaultMime: String) {
-            val projection = arrayOf(
-                MediaStore.MediaColumns._ID,
-                MediaStore.MediaColumns.DISPLAY_NAME,
-                MediaStore.MediaColumns.MIME_TYPE,
-                MediaStore.MediaColumns.SIZE,
-                MediaStore.MediaColumns.DATE_MODIFIED
-            )
+        val folderColumn = if (Build.VERSION.SDK_INT >= 29) MediaStore.MediaColumns.RELATIVE_PATH else MediaStore.MediaColumns.DATA
+        val storageRoot = android.os.Environment.getExternalStorageDirectory().absolutePath
+        fun query(collection: Uri, selection: String?, defaultMime: String, audio: Boolean) {
+            val projection = buildList {
+                add(MediaStore.MediaColumns._ID)
+                add(MediaStore.MediaColumns.DISPLAY_NAME)
+                add(MediaStore.MediaColumns.MIME_TYPE)
+                add(MediaStore.MediaColumns.SIZE)
+                add(MediaStore.MediaColumns.DATE_MODIFIED)
+                add(folderColumn)
+                if (audio) {
+                    add(MediaStore.Audio.AudioColumns.TITLE)
+                    add(MediaStore.Audio.AudioColumns.ARTIST)
+                    add(MediaStore.Audio.AudioColumns.ALBUM)
+                }
+            }.toTypedArray()
             try {
                 resolver.query(collection, projection, selection, null, null)?.use { rows ->
                     val idCol = rows.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
@@ -114,12 +127,22 @@ object MediaLibrary {
                     val mimeCol = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
                     val sizeCol = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
                     val dateCol = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+                    val folderCol = rows.getColumnIndex(folderColumn)
+                    val titleCol = if (audio) rows.getColumnIndex(MediaStore.Audio.AudioColumns.TITLE) else -1
+                    val artistCol = if (audio) rows.getColumnIndex(MediaStore.Audio.AudioColumns.ARTIST) else -1
+                    val albumCol = if (audio) rows.getColumnIndex(MediaStore.Audio.AudioColumns.ALBUM) else -1
+                    fun tag(col: Int): String =
+                        if (col < 0) "" else rows.getString(col).orEmpty().trim().takeIf { it.isNotEmpty() && it != "<unknown>" } ?: ""
                     while (rows.moveToNext()) {
                         val name = rows.getString(nameCol) ?: continue
                         val mime = rows.getString(mimeCol)?.takeIf { it.isNotBlank() } ?: defaultMime
+                        val rawFolder = if (folderCol >= 0) rows.getString(folderCol).orEmpty() else ""
+                        val folder = if (Build.VERSION.SDK_INT >= 29) rawFolder.trim('/')
+                        else rawFolder.substringBeforeLast('/', "").removePrefix(storageRoot).trim('/')
                         result += LocalMediaItem(
                             ContentUris.withAppendedId(collection, rows.getLong(idCol)),
-                            name, mime, rows.getLong(sizeCol), rows.getLong(dateCol) * 1000L
+                            name, mime, rows.getLong(sizeCol), rows.getLong(dateCol) * 1000L,
+                            folder, tag(titleCol), tag(artistCol), tag(albumCol)
                         )
                     }
                 }
@@ -129,11 +152,12 @@ object MediaLibrary {
                 // A broken media index must not stop the rest of the scan.
             }
         }
-        query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, null, "video/*")
+        query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, null, "video/*", audio = false)
         query(
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
             "${MediaStore.Audio.AudioColumns.IS_RINGTONE} = 0 AND ${MediaStore.Audio.AudioColumns.IS_NOTIFICATION} = 0 AND ${MediaStore.Audio.AudioColumns.IS_ALARM} = 0",
-            "audio/*"
+            "audio/*",
+            audio = true
         )
         return result
     }
@@ -149,16 +173,17 @@ object MediaLibrary {
                 seen += "${item.name}|${item.size}"
             }
         }
-        val queue = ArrayDeque<Triple<Uri, String, Int>>()
+        val queue = ArrayDeque<DirNode>()
         folders(context).forEach { raw ->
             runCatching {
                 val treeUri = Uri.parse(raw)
-                queue.add(Triple(treeUri, DocumentsContract.getTreeDocumentId(treeUri), 0))
+                val rootId = DocumentsContract.getTreeDocumentId(treeUri)
+                queue.add(DirNode(treeUri, rootId, 0, rootId.substringAfter(':', "").trim('/')))
             }
         }
         val visited = HashSet<String>()
         while (queue.isNotEmpty()) {
-            val (treeUri, parentId, depth) = queue.removeFirst()
+            val (treeUri, parentId, depth, path) = queue.removeFirst()
             if (depth > 32 || !visited.add("$treeUri|$parentId")) continue
             val childrenUri = runCatching {
                 DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
@@ -189,13 +214,14 @@ object MediaLibrary {
                         val mime = rows.getString(mimeCol) ?: ""
                         val childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
                         if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                            queue.add(Triple(treeUri, id, depth + 1))
+                            queue.add(DirNode(treeUri, id, depth + 1, if (path.isEmpty()) name else "$path/$name"))
                         } else if (mime.startsWith("video/") || mime.startsWith("audio/")) {
                             val size = if (sizeCol >= 0 && !rows.isNull(sizeCol)) rows.getLong(sizeCol) else 0L
                             if (seen.contains("$name|$size")) continue
                             found[childUri.toString()] = LocalMediaItem(
                                 childUri, name, mime, size,
-                                if (modifiedCol >= 0 && !rows.isNull(modifiedCol)) rows.getLong(modifiedCol) else 0L
+                                if (modifiedCol >= 0 && !rows.isNull(modifiedCol)) rows.getLong(modifiedCol) else 0L,
+                                path
                             )
                         }
                     }
@@ -227,7 +253,11 @@ object MediaLibrary {
                         item.getString("name"),
                         item.getString("mime"),
                         item.optLong("size"),
-                        item.optLong("modified")
+                        item.optLong("modified"),
+                        item.optString("folder"),
+                        item.optString("title"),
+                        item.optString("artist"),
+                        item.optString("album")
                     ))
                 }
             }
@@ -240,8 +270,10 @@ object MediaLibrary {
         KwDatabase.get(context).mediaDao().upsertAll(items.map { it.toEntity() })
     }
 
-    private fun LocalMediaItem.toEntity() = MediaEntity(uri.toString(), name, mimeType, size, modified)
-    private fun MediaEntity.toLocalMediaItem() = LocalMediaItem(Uri.parse(uri), name, mimeType, size, modified)
+    private fun LocalMediaItem.toEntity() = MediaEntity(uri.toString(), name, mimeType, size, modified, folder = folder, title = title, artist = artist, album = album)
+    private fun MediaEntity.toLocalMediaItem() = LocalMediaItem(Uri.parse(uri), name, mimeType, size, modified, folder, title, artist, album)
+
+    private data class DirNode(val tree: Uri, val id: String, val depth: Int, val path: String)
 
     private fun saveItems(context: Context, items: List<LocalMediaItem>) {
         val array = JSONArray()
@@ -251,7 +283,11 @@ object MediaLibrary {
                 .put("name", item.name)
                 .put("mime", item.mimeType)
                 .put("size", item.size)
-                .put("modified", item.modified))
+                .put("modified", item.modified)
+                .put("folder", item.folder)
+                .put("title", item.title)
+                .put("artist", item.artist)
+                .put("album", item.album))
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(ITEMS, array.toString()).apply()

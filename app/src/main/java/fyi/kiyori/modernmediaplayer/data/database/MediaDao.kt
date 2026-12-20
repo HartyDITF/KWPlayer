@@ -17,13 +17,13 @@ interface MediaDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertMissing(items: List<MediaEntity>)
 
-    @Query("UPDATE media_items SET name = :name, mimeType = :mimeType, size = :size, modified = :modified WHERE uri = :uri")
-    suspend fun updateMetadata(uri: String, name: String, mimeType: String, size: Long, modified: Long)
+    @Query("UPDATE media_items SET name = :name, mimeType = :mimeType, size = :size, modified = :modified, folder = :folder, title = :title, artist = :artist, album = :album WHERE uri = :uri")
+    suspend fun updateMetadata(uri: String, name: String, mimeType: String, size: Long, modified: Long, folder: String, title: String, artist: String, album: String)
 
     @Transaction
     suspend fun upsertAll(items: List<MediaEntity>) {
         insertMissing(items)
-        items.forEach { updateMetadata(it.uri, it.name, it.mimeType, it.size, it.modified) }
+        items.forEach { updateMetadata(it.uri, it.name, it.mimeType, it.size, it.modified, it.folder, it.title, it.artist, it.album) }
     }
 
     @Query("UPDATE media_items SET lastPositionMs = :positionMs, durationMs = :durationMs WHERE uri = :uri")

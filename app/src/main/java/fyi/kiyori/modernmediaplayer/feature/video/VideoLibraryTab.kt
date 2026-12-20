@@ -1,5 +1,7 @@
 package fyi.kiyori.modernmediaplayer.feature.video
 
+import fyi.kiyori.modernmediaplayer.MediaTitles
+import fyi.kiyori.modernmediaplayer.feature.library.FolderBrowser
 import android.media.MediaMetadataRetriever
 import android.util.LruCache
 import androidx.compose.foundation.background
@@ -27,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
@@ -68,6 +71,7 @@ import java.util.Locale
 internal const val LAYOUT_FEED = 0
 internal const val LAYOUT_LIST = 1
 internal const val LAYOUT_GRID = 2
+internal const val LAYOUT_FOLDERS = 3
 
 internal const val QUICK_ALL = 0
 internal const val QUICK_RECENT = 1
@@ -112,6 +116,8 @@ internal fun VideoLibraryTab(
     onFolder: (String?) -> Unit,
     colors: VideoTabColors,
     onPlay: (LocalMediaItem) -> Unit,
+    onPlayQueue: (LocalMediaItem, List<LocalMediaItem>) -> Unit,
+    onPlayAll: (List<LocalMediaItem>, Boolean) -> Unit,
     onFavorite: (LocalMediaItem) -> Unit,
     onOpenFile: () -> Unit,
     modifier: Modifier = Modifier
@@ -119,7 +125,7 @@ internal fun VideoLibraryTab(
     val folderLabels = remember(items, folders) {
         val labels = folders.associateWith { MediaLibrary.folderLabel(it) }
         items.associate { item ->
-            item.uri.toString() to folders.firstOrNull { MediaLibrary.isInFolder(item.uri, it) }?.let { labels[it] }
+            item.uri.toString() to folders.firstOrNull { MediaLibrary.isInFolder(item.uri, it) }?.let { labels[it] } ?: item.folder.substringAfterLast('/').ifEmpty { null }
         }
     }
 
@@ -134,6 +140,7 @@ internal fun VideoLibraryTab(
             LayoutButton(Icons.Rounded.ViewAgenda, "Лента", layout == LAYOUT_FEED, colors) { onLayout(LAYOUT_FEED) }
             LayoutButton(Icons.Rounded.ViewList, "Список", layout == LAYOUT_LIST, colors) { onLayout(LAYOUT_LIST) }
             LayoutButton(Icons.Rounded.GridView, "Сетка", layout == LAYOUT_GRID, colors) { onLayout(LAYOUT_GRID) }
+            LayoutButton(Icons.Rounded.Folder, "Папки", layout == LAYOUT_FOLDERS, colors) { onLayout(LAYOUT_FOLDERS) }
         }
 
         // ---- filter chips ----
@@ -158,6 +165,12 @@ internal fun VideoLibraryTab(
         // ---- videos ----
         if (items.isEmpty()) {
             EmptyState(totalVideos == 0, query, colors)
+        } else if (layout == LAYOUT_FOLDERS) {
+            FolderBrowser(
+                items = items, video = true, colors = colors,
+                onPlay = onPlayQueue, onPlayAll = onPlayAll,
+                modifier = Modifier.fillMaxSize()
+            )
         } else {
             val feed = layout == LAYOUT_FEED
             val columns = when (layout) {
@@ -299,14 +312,14 @@ private fun FeedCard(card: VideoCardData, colors: VideoTabColors, onPlay: (Local
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    (card.folder ?: card.item.name).firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "▶",
+                    (card.folder ?: MediaTitles.title(card.item)).firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "▶",
                     color = colors.accent, fontSize = 15.sp, fontWeight = FontWeight.Bold
                 )
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    card.item.name, color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                    MediaTitles.title(card.item), color = colors.text, fontSize = 15.sp, fontWeight = FontWeight.Medium,
                     maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 20.sp
                 )
                 Text(
@@ -326,7 +339,7 @@ private fun ListCard(card: VideoCardData, colors: VideoTabColors, onPlay: (Local
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                card.item.name, color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                MediaTitles.title(card.item), color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.Medium,
                 maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp
             )
             Spacer(Modifier.height(2.dp))
@@ -344,7 +357,7 @@ private fun GridCard(card: VideoCardData, colors: VideoTabColors, onPlay: (Local
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    card.item.name, color = colors.text, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    MediaTitles.title(card.item), color = colors.text, fontSize = 13.sp, fontWeight = FontWeight.Medium,
                     maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp
                 )
                 Text(metaLine(card, withFolder = false), color = colors.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
